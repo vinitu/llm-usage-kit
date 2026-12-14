@@ -1,0 +1,101 @@
+name: CI · Main Push · Release
+
+# Every merge to main becomes a tag and a GitHub Release. Exporters depend on
+# the tag (go get github.com/vinitu/llm-usage-kit@vX.Y.Z). The bump comes from
+# the head branch of the merged pull request: major/ -> major, feature/ or
+# features/ -> minor, anything else -> patch.
+
+on:
+  push:
+    branches:
+      - main
+  # Escape hatch for a merge that did not start this workflow (one made with
+  # GITHUB_TOKEN). Runs only on main, see the `if:` of the tests job.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a release half way, between the tag and the release:
+# queue the next merge behind it instead.
+concurrency:
+  group: ci-main-llm-usage-kit
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Tests
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+  determine_version:
+    name: Detect version bump
+    needs:
+      - tests
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: vinitu/github-workflows/.github/workflows/workflow-determine-version-bump.yml@v1.2.0
+    with:
+      target-branch: main
+      major-branch-prefixes: |
+        major/
+      minor-branch-prefixes: |
+        feature/
+        features/
+      patch-branch-prefixes: |
+        fix/
+        fixes/
+      default: patch
+
+  calculate_tag:
+    name: Compute next tag
+    needs:
+      - determine_version
+    permissions:
+      contents: read
+    uses: vinitu/github-workflows/.github/workflows/workflow-compute-next-tag.yml@v1.2.0
+    with:
+      version-bump: ${{ needs.determine_version.outputs['version-bump'] }}
+
+  # There is no version file to update, so the tag goes on github.sha itself.
+  create_tag:
+    name: Create git tag
+    needs:
+      - calculate_tag
+    permissions:
+      contents: write
+    uses: vinitu/github-workflows/.github/workflows/workflow-create-tag.yml@v1.2.0
+    with:
+      sha: ${{ github.sha }}
+      next-tag: ${{ needs.calculate_tag.outputs['new-tag'] }}
+      previous-tag: ${{ needs.calculate_tag.outputs['previous-tag'] }}
+    secrets:
+      gh_token: ${{ secrets.GHA_RELEASE_TOKEN }}
+
+  create_release:
+    name: Publish release
+    needs:
+      - create_tag
+    if: ${{ needs.create_tag.outputs.created == 'true' }}
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: vinitu/github-workflows/.github/workflows/workflow-create-release.yml@v1.2.0
+    with:
+      tag-name: ${{ needs.create_tag.outputs['new-tag'] }}
+      previous-tag: ${{ needs.create_tag.outputs['previous-tag'] }}
+      merged-prs: "[]"

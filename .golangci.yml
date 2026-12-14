@@ -1,0 +1,45 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gosec
+    - revive
+    - misspell
+    - gocyclo
+    - bodyclose
+    - nilerr
+  settings:
+    gocyclo:
+      min-complexity: 20
+  exclusions:
+    rules:
+      # G115 (integer conversion overflow): remotewrite.go converts lengths and unix
+      # timestamps, which are never negative and far below 2^63, into protobuf varints.
+      - path: remotewrite\.go
+        linters:
+          - gosec
+        text: G115
+      # G101 (hardcoded credentials) matches the word "tokens" in a metric name.
+      - path: schema\.go
+        linters:
+          - gosec
+        text: G101
+      # In tests we don't check errors from helper Write/Close calls.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
