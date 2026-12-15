@@ -41,7 +41,7 @@ jobs:
       - name: Vet and test
         run: |
           go vet ./...
-          go test -race ./...
+          ./scripts/cover.sh 100
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9

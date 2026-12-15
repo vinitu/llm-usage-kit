@@ -1,24 +1,10 @@
-package kit
+package remotewrite
 
 import (
 	"encoding/binary"
 	"errors"
 	"math"
 )
-
-// The remote_write body is built by hand: a minimal protobuf encoder for the Prometheus
-// WriteRequest (remote write 1.0) and a snappy block encoder that writes literal elements only.
-// A literal-only block is valid snappy that every decoder accepts; it is just not compressed,
-// which does not matter for a few hundred series. This keeps the module free of dependencies.
-//
-//	WriteRequest { repeated TimeSeries timeseries = 1; }
-//	TimeSeries   { repeated Label labels = 1; repeated Sample samples = 2; }
-//	Label        { string name = 1; string value = 2; }
-//	Sample       { double value = 1; int64 timestamp = 2; }
-
-// maxLiteral is the longest literal element written. The format allows more, but 64 KiB matches
-// what snappy encoders themselves produce.
-const maxLiteral = 1 << 16
 
 func appendUvarint(b []byte, v uint64) []byte {
 	return binary.AppendUvarint(b, v)
@@ -30,8 +16,8 @@ func appendBytesField(b []byte, field int, payload []byte) []byte {
 	return append(b, payload...)
 }
 
-// encodeWriteRequest encodes the series, every one with the same timestamp (milliseconds).
-func encodeWriteRequest(series []Series, timestampMs int64) []byte {
+// marshal encodes the series, every one with the same timestamp (milliseconds).
+func marshal(series []Series, timestampMs int64) []byte {
 	var out []byte
 	for _, s := range series {
 		var ts []byte
@@ -49,73 +35,6 @@ func encodeWriteRequest(series []Series, timestampMs int64) []byte {
 		out = appendBytesField(out, 1, ts)
 	}
 	return out
-}
-
-// snappyEncode writes a snappy block made of literal elements only.
-func snappyEncode(data []byte) []byte {
-	out := appendUvarint(nil, uint64(len(data)))
-	for len(data) > 0 {
-		n := len(data)
-		if n > maxLiteral {
-			n = maxLiteral
-		}
-		m := n - 1
-		switch {
-		case m < 60:
-			out = append(out, byte(m)<<2)
-		case m < 1<<8:
-			out = append(out, 60<<2, byte(m))
-		case m < 1<<16:
-			out = append(out, 61<<2, byte(m), byte(m>>8))
-		default:
-			out = append(out, 62<<2, byte(m), byte(m>>8), byte(m>>16))
-		}
-		out = append(out, data[:n]...)
-		data = data[n:]
-	}
-	return out
-}
-
-var errSnappy = errors.New("snappy: not a literal-only block")
-
-// snappyDecode is the inverse of snappyEncode. It accepts literal elements only, which is all
-// snappyEncode writes; it exists for DRY_RUN, which decodes its own payload back.
-func snappyDecode(src []byte) ([]byte, error) {
-	length, n := binary.Uvarint(src)
-	if n <= 0 {
-		return nil, errSnappy
-	}
-	src = src[n:]
-	out := make([]byte, 0, length)
-	for len(src) > 0 {
-		tag := src[0]
-		if tag&3 != 0 {
-			return nil, errSnappy
-		}
-		m := int(tag >> 2)
-		src = src[1:]
-		if m >= 60 {
-			extra := m - 59
-			if len(src) < extra {
-				return nil, errSnappy
-			}
-			m = 0
-			for i := 0; i < extra; i++ {
-				m |= int(src[i]) << (8 * i)
-			}
-			src = src[extra:]
-		}
-		m++
-		if len(src) < m {
-			return nil, errSnappy
-		}
-		out = append(out, src[:m]...)
-		src = src[m:]
-	}
-	if uint64(len(out)) != length {
-		return nil, errSnappy
-	}
-	return out, nil
 }
 
 var errProto = errors.New("protobuf: malformed WriteRequest")
@@ -163,8 +82,8 @@ func readFields(b []byte) ([]field, error) {
 	return out, nil
 }
 
-// decodeWriteRequest reads back what encodeWriteRequest wrote: series and their timestamps.
-func decodeWriteRequest(b []byte) ([]Series, []int64, error) {
+// unmarshal reads back what marshal wrote: series and their timestamps.
+func unmarshal(b []byte) ([]Series, []int64, error) {
 	top, err := readFields(b)
 	if err != nil {
 		return nil, nil, err

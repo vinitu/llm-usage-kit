@@ -18,9 +18,9 @@ linters:
       min-complexity: 20
   exclusions:
     rules:
-      # G115 (integer conversion overflow): remotewrite.go converts lengths and unix
+      # G115 (integer conversion overflow): the wire encoding converts lengths and unix
       # timestamps, which are never negative and far below 2^63, into protobuf varints.
-      - path: remotewrite\.go
+      - path: internal/remotewrite/
         linters:
           - gosec
         text: G115
@@ -29,8 +29,9 @@ linters:
         linters:
           - gosec
         text: G101
-      # In tests we don't check errors from helper Write/Close calls.
-      - path: _test\.go
+      # In tests, and in the reference decoder that only tests import, we don't check errors
+      # from helper Write/Close calls or guard integer conversions.
+      - path: (_test\.go|internal/reftest/)
         linters:
           - errcheck
           - gosec
