@@ -14,18 +14,28 @@ calls the `Batch` methods.
 | Path | What it is |
 |---|---|
 | `schema.go` | Metric names, label names, label values (`Window`, `TokenType`, `Currency`) and the `Metrics` table |
-| `batch.go` | `Batch` and its typed methods, label cleaning, the text format |
-| `remotewrite.go` | Hand-written protobuf `WriteRequest` encoder and a literal-only snappy encoder, plus their decoders for `DRY_RUN` |
-| `config.go` | The shared environment variables, and `Env` for the exporter's own ones |
-| `http.go` | `HTTP.GetJSON` for provider calls (no redirects, status-only errors), time helpers |
-| `run.go` | `Main` / `Run`: sources, health series, push or dry run, exit codes |
-| `kit_test.go` | Offline tests, with a reference snappy and protobuf decoder that shares no code with the encoder |
+| `series.go` | `Label`, `Series`, the text format, label cleaning, base labels |
+| `batch.go` | `Batch` and its typed methods: the only way an exporter writes a series |
+| `config.go` | The shared environment variables (`METRICS_URL`, labels, `DRY_RUN`, `BUDGET_USD`) |
+| `env.go` | `Env`: how an exporter reads its own variables; `Secret` puts a value on the redaction list |
+| `http.go` | `HTTP.GetJSON` for provider calls (no redirects, status-only errors) |
+| `time.go` | `ParseTime`, `MonthStart` |
+| `run.go` | `Main` / `Run`: sources, health series, dry run, exit codes, the redacting logger |
+| `push.go` | The remote_write POST |
+| `version.go` | `BuildVersion` for exporters, and the module's own version for the User-Agent |
+| `internal/remotewrite/` | The wire format: a hand-written protobuf `WriteRequest` and a literal-only snappy block, with decoders for `DRY_RUN` |
+| `internal/reftest/` | An independent reader of remote_write bodies, imported by tests only; it shares no code with the encoder |
+| `kittest/` | Public test helpers for exporters: run one in a dry run with a fixed clock and assert its series |
+| `scripts/cover.sh` | The coverage gate of `make cover` and CI |
+
+Every source file has its tests beside it (`batch.go` and `batch_test.go`).
 
 ## How to test
 
 ```bash
-make test   # go vet + go test -race
-make lint   # golangci-lint v2.14.0, as in CI
+make test    # go vet + go test -race
+make cover   # the same tests, failing under 100% statement coverage (what CI runs)
+make lint    # golangci-lint v2.14.0, as in CI
 ```
 
 The tests are offline: provider and receiver are `httptest` servers.
@@ -40,6 +50,11 @@ The tests are offline: provider and receiver are `httptest` servers.
 - **Never print or log a credential.** Values read with `Env.Secret` and `METRICS_PASSWORD` are
   redacted from every message. HTTP errors carry the method, the path and the status only: never
   the query, a header or the body. Requests that carry a key never follow a redirect.
+- **Every statement is tested.** CI fails under 100% statement coverage. A branch that cannot be
+  reached is dead code: remove it instead of excusing it. Test a failure by causing it (a closed
+  server, a cut answer, a writer that fails), not by skipping it.
+- **A new source file comes with its `_test.go`.** Helpers that only tests need live in
+  `internal/reftest` or `kittest`, never in the production files.
 - **No private data in the repository.** Fixtures use invented names and numbers.
 - **Configuration is environment only.** The shared variables are listed in the README; change
   both together.

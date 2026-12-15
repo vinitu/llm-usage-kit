@@ -39,7 +39,7 @@ jobs:
       - name: Vet and test
         run: |
           go vet ./...
-          go test -race ./...
+          ./scripts/cover.sh 100
 
   determine_version:
     name: Detect version bump

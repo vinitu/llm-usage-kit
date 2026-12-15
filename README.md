@@ -114,12 +114,13 @@ import (
 	kit "github.com/vinitu/llm-usage-kit"
 )
 
-var version = "dev"
+// version is set at build time: -ldflags "-X main.version=v1.2.3".
+var version = ""
 
 func main() {
 	kit.Main(kit.Exporter{
 		Provider: "example",
-		Version:  version,
+		Version:  kit.BuildVersion(version),
 		Setup: func(env kit.Env, client *kit.HTTP) ([]kit.Source, error) {
 			key, err := env.Secret("EXAMPLE_API_KEY")
 			if err != nil {
@@ -146,14 +147,41 @@ func main() {
 }
 ```
 
+### Testing an exporter
+
+Package `kittest` runs an exporter in a dry run, with a fixed clock and an environment given as a
+map, and hands the series back. Nothing is read from the process environment and nothing is sent.
+
+```go
+func TestLimits(t *testing.T) {
+	srv := httptest.NewServer(fakeProvider(t)) // serves fixtures from testdata/
+	defer srv.Close()
+
+	res := kittest.Run(t, exporter, map[string]string{
+		"EXAMPLE_API_KEY":  "test-key",
+		"EXAMPLE_BASE_URL": srv.URL,
+	}, kittest.Client(srv.Client()))
+
+	res.WantCode(t, kit.ExitOK)
+	res.WantNoSecret(t, "test-key")
+	res.Want(t, 0.28, kit.MetricLimitUsedRatio, "limit", "weekly", "window", "week")
+	res.WantNone(t, kit.MetricSpendUSD)
+}
+```
+
+`Want` names a series by its metric and its own labels; the base labels (`job`, `instance`,
+`provider`, `account`) are left out. To test the code that maps an answer to series without any
+HTTP, write into `kittest.NewBatch()` and assert on it the same way.
+
 A new metric or label is a change to this module first (`schema.go`, this README and the tests
 together), then a new release, then a version bump in the exporters.
 
 ## Development
 
 ```bash
-make test   # go vet and the tests with the race detector
-make lint   # golangci-lint, the version CI uses
+make test    # go vet and the tests with the race detector
+make cover   # the same tests, failing under 100% statement coverage (what CI runs)
+make lint    # golangci-lint, the version CI uses
 ```
 
 ## Releases
